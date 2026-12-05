@@ -1,0 +1,465 @@
+\documentclass{article}
+
+% Preprint style: no line numbers
+\usepackage[preprint,nonatbib]{neurips_2026}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{array}
+\usepackage{caption}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+
+\title{Fire2Flood: When Does a Foundation Model Help?\\
+Predicting Debris Flows after Wildfires}
+
+\author{%
+  Na Le \\
+  Instructor: Dr.~Jian Wu \\
+  Department of Computer Science \\
+  Old Dominion University \\
+  Norfolk, VA, USA \\
+  \texttt{nle@odu.edu} \\
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+After a wildfire, intense rain can trigger debris flows that destroy lives and properties.
+The U.S.\ Geological Survey (USGS) predicts debris-flow likelihood with a logistic model on four predictors: peak 15-minute rainfall intensity, the share of steep and severely burned terrain,
+average burn severity, and soil erodibility.
+I tested whether foundation models add skill beyond these four quantities.
+I evaluated frozen and fine-tuned Prithvi-EO-2.0-300M features from pre- and post-fire HLS
+imagery, and GPT-style language models that receive the same four numbers as text, under a
+shared fire-held-out protocol on 5,918 basin--storm events (489 debris flows).
+The four-predictor baseline reaches an average precision (AP) of 0.348; frozen Prithvi reaches 0.332 and fine-tuned Prithvi 0.341, and neither meets the pre-registered success rule.
+OPT-1.3B embeddings show a modest gain (0.380) whose interval excludes zero only after the
+dominant Thomas Fire is removed.
+Rainfall intensity alone matches the full baseline (AP 0.354). Once it is known, imagery and text embeddings add little signal under the resolution and masking constraints of this study.
+\end{abstract}
+
+\section{Introduction}
+
+Wildfires leave soil water-repellent and slopes bare.
+A short, intense storm can then mobilize sediment into debris flows,fast-moving mixtures of mud, rock and debris that travel far beyond the burn area~\cite{gartner2024,sobieszczyk2022}.
+The January 2018 flows from the Thomas Fire in Montecito, California, killed 23 people~\cite{kean2019}.
+
+The USGS likelihood model is a logistic regression~\cite{staley2016,staley2017} on the storm's peak 15-minute rainfall intensity (PeakI15) and three basin properties available soon after a fire: the fraction of the basin that is both steep and moderately-to-severely burned (HM23), average differenced Normalized Burn Ratio (dNBR)~\cite{key2006}, and the soil erodibility factor
+(KF)~\cite{schwarz1995}.
+Combined with a precipitation forecast, these inputs support operational hazard maps.
+
+Foundation models, large networks pre-trained on broad data and later adapted to downstream
+tasks~\cite{bommasani2021}, have changed many areas of machine learning.
+Prithvi-EO-2.0 is an Earth-observation model trained on multi-spectral satellite time
+series~\cite{szwarcman2024}. GPT-2 and OPT are language models that encode text~\cite{radford2019,zhang2022}.
+I ask whether either class improves debris-flow prediction once the four USGS predictors are known.
+Prior work on post-fire debris-flow likelihood relies on empirical thresholds and logistic
+models built from rainfall, burn severity and terrain~\cite{staley2016,staley2017}. Foundation models promise richer Earth-observation or language priors~\cite{bommasani2021,szwarcman2024}, but controlled comparisons against an operational formula under fire-held-out evaluation remain rare.
+
+I treat the question as a pre-registered comparison.
+The primary hypothesis is that frozen Prithvi features from pre- and post-fire HLS chips, joined to the four predictors, raise AP on fires held out from training.
+A secondary analysis tests light fine-tuning of Prithvi, and parallel arms evaluate language-model embeddings and few-shot prompting of the same four numbers written as sentences.
+All arms share the same splits, metrics, and a three-part success rule written before any image result was examined.
+The contribution is a controlled measurement of incremental value relative to an already-strong operational baseline, not a new state-of-the-art hazard model.
+
+\section{Data and Protocol}
+
+\subsection{Inventory and image cohort}
+
+I start from the USGS runoff-generated post-fire debris-flow inventory~\cite{graber2026}
+(8,981 basin--storm rows with a known outcome, 80 fires).
+Requiring complete predictors leaves 7,639 rows.
+Restricting to fires ignited on or after 1 June 2013 (reliable HLS coverage~\cite{claverie2018}) and to storms at least eleven days after ignition yields 6,143 rows from 42 fires.
+Requiring clear pre- and post-fire HLS chips ($\ge$80\% clear pixels inside the basin mask)
+produces the image cohort of 5,929 rows and 498 debris flows; after holding out two
+development groups, 5,918 test rows with 489 debris flows (base rate 0.083) from 40 fires remain.
+
+Basin outlines come from USGS hazard assessments~\cite{staley2025} when the polygon area is within a factor of two of the reported upstream area; otherwise I use an equal-area circle around the observation point (about 70\% of rows).
+Pre-fire chips come from a one-year window ending seven days before ignition; post-fire chips lie between day~10 after ignition and the day before the storm.
+Every post-fire image is checked to precede its storm, so the model never sees storm damage.
+
+\subsection{Splits, metrics and success rule}
+
+Rows are grouped by fire (USGS assessment ID, merged when two assessments share a rain gauge and storm date), so no fire appears in both training and test data. The initial split misses the check to ensure that every group has debris cases. Among more than 40 fires, 5 of them do not have debris flow and the Thomas fire caries the most cases of debris flow. 
+After modifying, five outer folds use stratified group $k$-fold~\cite{roberts2017}; the dominant Thomas Fire
+(145 of 489 positives) sits in one fold.
+Hyper-parameters are chosen by inner fire-grouped CV on log-loss.
+The primary metric is pooled AP~\cite{saito2015}, whose chance level equals the base rate (0.083); accuracy would be misleading, since a constant ``no'' scores about 92\%.
+I also report Brier score, with fire-cluster bootstrap 95\% intervals (2,000 resamples of whole groups)~\cite{efron1993}, and repeat every comparison without Thomas.
+
+A4 (Prithvi + logistic) improves on A1 only if, on the same held-out rows:
+(1)~the AP difference is positive and its 95\% interval excludes zero;
+(2)~the upper 95\% bound of the Brier difference is at most $+0.005$;
+(3)~the AP difference remains positive without Thomas.
+Secondary arms are descriptive and cannot reverse a failed primary test.
+The rule was committed before any image-feature result was seen.
+
+\section{Models}
+
+\begin{figure}[t]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  font=\scriptsize, >={Stealth[length=4pt]}, line width=0.5pt,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=0.9cm, text width=2.05cm, inner sep=2pt},
+  frz/.style={box, fill=gray!18},
+  trn/.style={box, fill=orange!28},
+  fit/.style={box, fill=blue!12},
+  dat/.style={box, fill=white}]
+% shared input
+\node[dat, minimum height=3.2cm, text width=1.7cm] (in) at (0,-1.05) {Pre- and post-fire HLS chips\\[2pt]$224\times224$, 6 bands\\[2pt]+ basin mask};
+% row (a): frozen A4
+\node[frz] (enc1) at (2.6,0) {Prithvi encoder\\24 blocks, frozen (300M)};
+\node[frz] (pool1) at (5.2,0) {Basin-weighted token pooling\\$196\to1\times1024$};
+\node[fit] (feat1) at (7.8,0) {[pre, post, post$-$pre]\\3,072-d $\to$ PCA 16};
+\node[fit] (lr) at (10.4,0) {Logistic regression\\(16 + 4 inputs)};
+\node[dat, text width=1.25cm] (out1) at (12.6,0) {$P$(debris flow)};
+% row (b): fine-tuned
+\node[frz, minimum height=0.6cm] (encA) at (2.6,-1.85) {Blocks 1--22 frozen};
+\node[trn, minimum height=0.6cm] (encB) at (2.6,-2.45) {Blocks 23--24 trained (25.2M)};
+\node[frz] (pool2) at (5.2,-2.15) {Basin-weighted token pooling\\$196\to1\times1024$};
+\node[trn] (head) at (7.8,-2.15) {Image head on [post, post$-$pre]\\$2048\to64\to1$, starts at 0};
+\node[trn] (sum) at (10.4,-2.15) {$+$ linear term on 4 predictors (starts at A1 fit)};
+\node[dat, text width=1.25cm] (out2) at (12.6,-2.15) {$P$(debris flow)};
+% shared tabular input
+\node[dat, text width=1.6cm, minimum height=0.6cm] (tab) at (10.4,-1.07) {4 USGS predictors};
+% arrows
+\draw[->] (in.east |- enc1) -- (enc1);
+\draw[->] (enc1) -- (pool1); \draw[->] (pool1) -- (feat1); \draw[->] (feat1) -- (lr); \draw[->] (lr) -- (out1);
+\draw[->] (in.east |- pool2) -- (encA.west |- pool2);
+\draw[->] (encA.east |- pool2) -- (pool2.west);
+\draw[->] (pool2) -- (head); \draw[->] (head) -- (sum); \draw[->] (sum) -- node[above]{$\sigma$} (out2);
+\draw[->] (tab) -- (lr); \draw[->] (tab) -- (sum);
+% row labels
+\node[font=\scriptsize\bfseries, anchor=west] at (1.55,0.85) {(a) A4: frozen Prithvi features + logistic regression};
+\node[font=\scriptsize\bfseries, anchor=west] at (1.55,-3.0) {(b) Fine-tuned Prithvi + warm-started logistic term};
+% legend
+\node[frz, text width=0.9cm, minimum height=0.35cm, font=\tiny] (l1) at (5.6,-3.6) {frozen};
+\node[trn, text width=1.5cm, minimum height=0.35cm, font=\tiny, right=0.15cm of l1] (l2) {trained by SGD};
+\node[fit, text width=2.4cm, minimum height=0.35cm, font=\tiny, right=0.15cm of l2] {fit on training folds};
+\end{tikzpicture}}
+\caption{How Prithvi is combined with the four-predictor baseline.
+(a)~A4: the frozen encoder turns each chip into tokens, which are averaged over the basin, compressed
+with PCA and joined to the four predictors in one logistic regression.
+(b)~Fine-tuning: only the last two blocks and a small head are trained; the head starts at zero and
+the linear term starts at the fold's A1 fit, so training begins exactly at A1.}
+\label{fig:arch}
+\end{figure}
+
+\textbf{A1 (baseline).}
+Logistic regression on the four standardized predictors, $C$ chosen by inner group CV.
+It uses the USGS predictors in additive form, refit on this cohort (the published USGS model multiplies three of them by rainfall~\cite{staley2016}), so any later gain can be attributed to added foundation-model features rather than to a change of classifier family.
+
+\textbf{A1b.}
+Histogram gradient boosting on the same four predictors~\cite{friedman2001}, with depth,
+learning rate and iteration count chosen by the same CV.
+
+\textbf{A4 (Prithvi, frozen).}
+Figure~\ref{fig:arch}a shows how Prithvi is joined to the baseline.
+Frozen Prithvi-EO-2.0-300M~\cite{szwarcman2024} encodes pre- and post-fire $224\times224$
+six-band HLS chips into 196 tokens, one 1,024-dimensional vector per $16\times16$-pixel (480\,m) tile.
+Tokens are averaged with weights equal to the share of each tile inside the basin, so the feature describes the basin rather than the whole chip (a $3\times3$ context window is a secondary variant).
+The pre, post and change vectors give 3,072 features against only 489 positives, so PCA, fitted on training folds only~\cite{jolliffe2002}, compresses them to 16 components.
+These enter the same tuned logistic regression as A1 alongside the four predictors, so any gain can come only from the image.
+
+\textbf{Language models.}
+The four predictors are written as an anonymized sentence (no fire name or date).
+GPT-2 and OPT-1.3B mean-pooled embeddings are reduced by PCA and fed to logistic regression.
+A few-shot arm builds an 8-shot prompt~\cite{brown2020}, scores the log-odds of ``yes'' vs.\ ``no'', and applies Platt calibration on 300 held-out training rows per fold.
+OPT-1.3B is used because the last GPT-3-class API models were retired in September
+2026~\cite{openai2026}.
+
+\textbf{Fine-tuning (exploratory).}
+Figure~\ref{fig:arch}b shows the adapted model.
+Freezing lets the encoder only describe images; fine-tuning lets it change what it describes to suit debris flows.
+With 489 positives, retraining all 300M parameters would mostly memorize training fires, so only the last two of 24 blocks are unfrozen (25.2M parameters, learning rate $10^{-5}$), with random rotations and flips and early stopping on held-out training fires.
+The pooled (post, post$-$pre) vector feeds a small head ($2048\to64\to1$) whose output is added to a linear term on the four predictors.
+The head starts at zero and the linear term starts at the fold's A1 fit, so training begins exactly at A1 and the image must earn any change.
+A frozen-encoder control isolates adaptation from the new head and augmentation.
+Both were judged by the same three-part rule, written before they were run.
+An exploratory attention probe over a $7\times7$ token window is reported for completeness.
+Details are in Appendices~\ref{app:ft} and~\ref{app:note}.
+
+\section{Results}
+
+All arms are evaluated on identical held-out rows and folds (Table~\ref{tab:main},
+Figure~\ref{fig:forest}).
+For the logistic arms, differences reflect only the extra information each receives; the
+fine-tuned arm also changes the learner, which its frozen control accounts for.
+
+\begin{table}[t]
+\centering
+\caption{AP and Brier score on the image cohort (fire hold-out, 5,918 rows).
+$\Delta$AP is arm minus A1 with a 95\% fire-cluster bootstrap interval.
+No Prithvi arm meets the primary success rule.}
+\label{tab:main}
+\small
+\begin{tabular}{lcccc}
+\toprule
+Arm & AP (all) & $\Delta$AP [95\% CI] & AP (w/o Thomas) & Brier \\
+\midrule
+A1 logistic & 0.348 & , & 0.289 & 0.064 \\
+A4 basin (frozen, primary) & 0.332 & $-0.016$ [$-0.044$, $+0.022$] & 0.272 & 0.065 \\
+A4 context & 0.358 & $+0.010$ [$-0.037$, $+0.038$] & 0.278 & 0.064 \\
+A4 fine-tune (last 2) & 0.341 & $-0.008$ [$-0.052$, $+0.029$] & 0.287 & 0.065 \\
+A4 fine-tune control & 0.340 & $-0.009$ [$-0.047$, $+0.024$] & 0.287 & 0.065 \\
+A4 attention probe & 0.341 & $-0.007$ [$-0.069$, $+0.040$] & 0.293 & 0.064 \\
+OPT-1.3B embed & 0.380 & $+0.031$ [$-0.010$, $+0.062$] & 0.329$^*$ & 0.063 \\
+GPT-2 embed & 0.335 & $-0.013$ [$-0.065$, $+0.034$] & 0.299 & 0.064 \\
+GPT-2 few-shot & 0.086 & $-0.263$ [$-0.376$, $-0.139$] & 0.084 & 0.077 \\
+A1b GBM & 0.238 & $-0.110$ [$-0.160$, $-0.019$] & 0.199 & 0.077 \\
+\bottomrule
+\end{tabular}
+\\[2pt]
+{\footnotesize $^*$OPT gain without Thomas: $+0.040$ [$+0.004$, $+0.071$].}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\linewidth]{fig1_ap_change_vs_A1_image.png}
+\caption{Change in AP relative to A1 for every arm, on all fires (left) and without Thomas (right).
+Bars are 95\% fire-cluster bootstrap intervals; filled markers exclude zero.}
+\label{fig:forest}
+\end{figure}
+
+Frozen Prithvi (basin pooling) scores 0.016 AP points below A1, and its interval includes zero.
+Context pooling yields a small numerical gain consistent with noise.
+Fine-tuning the last two blocks and its frozen control both land at A1's level (0.341 and 0.340), so adapting the encoder adds nothing over the new head alone; the attention probe (0.341) also matches A1.
+For every Prithvi arm, Brier scores stay within 0.001 of A1, so clause~(2) of the success rule holds, but clauses~(1) and~(3) do not.
+
+GPT-2 few-shot prompting collapses to chance (0.086 vs.\ a base rate of 0.083), and GPT-2
+embeddings are indistinguishable from A1.
+OPT-1.3B gives the largest numerical gain ($+0.031$), significant only after Thomas is removed; because the success rule was written for the Prithvi arm and OPT is one of several secondary comparisons, I treat it as suggestive.
+Gradient boosting on the same four predictors is clearly worse than logistic regression: with only 489 positives, the flexible learner fits fire-specific patterns that do not transfer.
+
+\subsection{Where the signal comes from}
+\label{sec:signal}
+
+Of 489 debris flows, 421 fall in the upper tercile of PeakI15 (above 22\,mm\,h$^{-1}$), and only four of 2,041 rows in the lowest tercile (below 9\,mm\,h$^{-1}$) are positive.
+A logistic model on rainfall intensity alone reaches AP 0.354 (0.301 without Thomas), matching the full baseline, while the other three predictors without rainfall reach only 0.092.
+Within each rainfall tercile, A1, frozen Prithvi and OPT reach nearly identical AP.
+The dominant physical driver is therefore already in the baseline, and the foundation models can only explain the small residual left after rainfall.
+
+Most rows (4,170 of 5,918) are basins touching four or fewer Prithvi tokens; on these every
+model is weaker and Prithvi is slightly worse than A1 (AP 0.270 vs.\ 0.295).
+On rows with a real USGS polygon Prithvi edges ahead (0.438 vs.\ 0.428, 1,786 rows), whereas on circle stand-ins it falls behind (0.253 vs.\ 0.280).
+Among the 20 fires with at least five debris flows and both outcomes, Prithvi helps on 9 and hurts on 10; the largest gains
+(Butte $+0.044$, East Fork $+0.040$, Thomas $+0.031$) are small and unsystematic.
+The image features never produce a ranking advantage that survives the pre-registered checks.
+
+\subsection{Regional transfer}
+
+As a train-on-one, test-on-another check, models are trained only outside California and tested inside it, and the reverse.
+Unseen California costs A1 skill: AP falls from 0.501 under the mixed-region fire hold-out to 0.424, while the reverse direction is almost unchanged (0.268 to 0.267).
+On California, frozen Prithvi reaches 0.478 and fine-tuned Prithvi 0.438, but both gains have intervals that include zero (frozen $+0.055$ [$-0.056$, $+0.077$]; fine-tuned $+0.014$
+[$-0.078$, $+0.030$]); outside California, Prithvi is slightly
+worse (0.241).
+No foundation-model arm reliably restores the skill lost when a region is unseen.
+
+\section{Discussion}
+
+Under a pre-registered, fire-held-out protocol, neither frozen nor lightly fine-tuned Prithvi improves on the four-predictor logistic model, and neither do GPT-2 embeddings or few-shot prompting; only OPT-1.3B shows a partial, secondary signal.
+
+Two explanations are plausible.
+First, rainfall intensity carries most of the signal, and the baseline already contains it together with satellite-derived burn severity; what multi-spectral imagery could add is small relative to noise from clouds, proxy masks, and an HLS resolution coarse relative to basin size,a typical basin covers 0.11\,km$^2$, half of one 0.23\,km$^2$ token.
+Second, much of what an image encodes is specific to a place (vegetation type, terrain, sensor conditions), whereas the baseline's predictors are physical quantities with the same meaning in every fire; under a fire-held-out split, place-specific features cannot carry over, and the regional hold-out shows that even the physical baseline loses skill in an unseen region.
+
+As OPT receives exactly the same four numbers as A1, any gain must come from embedding
+geometry rather than new physical information.
+A separate memorization probe~\cite{carlini2021} with GPT-2 on 20 test cases added the fire name and storm month to the prompt: the yes-vs-no log-odds rose by similar amounts for real debris flows ($+1.16$) and non-events ($+0.93$), a generic shift rather than recall of specific events.
+
+Limitations include restriction to post-2013 fires with clear HLS coverage, heavy use of proxy circular masks, fine-tuning of only the last two blocks, a single dominant fire, and language-model inputs limited to the four numeric predictors.
+Sharper imagery, more accurate basin polygons, more labeled events, or joint multi-date input to Prithvi remain open avenues.
+This answers the title's question for this task: a foundation model can help only when it adds information the baseline lacks, sees the target at a usable resolution, and has enough labeled events to adapt. Here the baseline already encodes the dominant driver, most basins are smaller than one token, and 489 events are too few to adapt a 300M-parameter encoder.
+
+\section{Conclusion}
+
+I test whether Prithvi-EO-2.0 and GPT-style language models, including GPT-2 and OPT, improve debris-flow prediction
+beyond the four USGS predictors.
+Under a pre-registered fire-held-out protocol, the primary success criterion is met by neither the frozen nor the fine-tuned Earth-observation model. The language models used in this project mostly re-code the numbers they are given. Asking them directly is not better than guessing.
+Since rainfall intensity dominates, if it is known, satellite imagery and text embeddings of the same four numbers add little or no skill on unseen fires.
+Even when a foundation model does not help, it is still worth setting the success rule in advance, requiring any gain to hold without the largest fire, and reporting all models openly.
+
+\newpage
+
+{\small
+\begin{thebibliography}{99}
+
+\bibitem[1]{gartner2024}
+J.~E. Gartner, J.~W. Kean, F.~K. Rengers, S.~W. McCoy, N.~Oakley, and G.~Sheridan,
+``Post-wildfire debris flows,''
+in \emph{Advances in Debris-flow Science and Practice},
+M.~Jakob, S.~McDougall, and P.~Santi, Eds.
+Cham, Switzerland: Springer, 2024, pp.~309--345, doi: 10.1007/978-3-031-48691-3\_11.
+
+\bibitem[2]{sobieszczyk2022}
+S.~Sobieszczyk and J.~W. Kean,
+``Postfire debris flow hazards,Tips to keep you safe,''
+U.S. Geological Survey, Fact Sheet 2022--3078, 2022, doi: 10.3133/fs20223078.
+
+\bibitem[3]{kean2019}
+J.~W. Kean et al.,
+``Inundation, flow dynamics, and damage in the 9 January 2018 Montecito debris-flow event,
+California, USA: Opportunities and challenges for post-wildfire risk assessment,''
+\emph{Geosphere}, vol.~15, no.~4, pp.~1140--1163, 2019, doi: 10.1130/GES02048.1.
+
+\bibitem[4]{staley2016}
+D.~M. Staley, J.~A. Negri, J.~W. Kean, J.~M. Laber, A.~C. Tillery, and A.~M. Youberg,
+``Updated logistic regression equations for the calculation of post-fire debris-flow likelihood
+in the western United States,''
+U.S. Geological Survey, Open-File Report 2016--1106, 2016, doi: 10.3133/ofr20161106.
+
+\bibitem[5]{staley2017}
+D.~M. Staley et al.,
+``Prediction of spatially explicit rainfall intensity--duration thresholds for post-fire
+debris-flow generation in the western United States,''
+\emph{Geomorphology}, vol.~278, pp.~149--162, 2017, doi: 10.1016/j.geomorph.2016.10.019.
+
+\bibitem[6]{key2006}
+C.~H. Key and N.~C. Benson,
+``Landscape assessment: Ground measure of severity, the Composite Burn Index; and remote sensing
+of severity, the Normalized Burn Ratio,''
+in \emph{FIREMON: Fire Effects Monitoring and Inventory System},
+USDA Forest Service, Gen. Tech. Rep. RMRS-GTR-164-CD, 2006, pp.~LA1--LA51.
+
+\bibitem[7]{schwarz1995}
+G.~E. Schwarz and R.~B. Alexander,
+``State Soil Geographic (STATSGO) data base for the conterminous United States,''
+U.S. Geological Survey, Open-File Report 95--449, 1995.
+
+\bibitem[8]{bommasani2021}
+R.~Bommasani et al.,
+``On the opportunities and risks of foundation models,''
+arXiv:2108.07258, 2021.
+
+\bibitem[9]{szwarcman2024}
+D.~Szwarcman et al.,
+``Prithvi-EO-2.0: A versatile multi-temporal foundation model for Earth observation applications,''
+arXiv:2412.02732, 2024.
+
+\bibitem[10]{radford2019}
+A.~Radford, J.~Wu, R.~Child, D.~Luan, D.~Amodei, and I.~Sutskever,
+``Language models are unsupervised multitask learners,''
+OpenAI, Tech. Rep., 2019.
+
+\bibitem[11]{zhang2022}
+S.~Zhang et al.,
+``OPT: Open pre-trained transformer language models,''
+arXiv:2205.01068, 2022.
+
+\bibitem[12]{graber2026}
+A.~P. Graber, A.~N. Gorr, J.~W. Kean, J.~Kostelnik, F.~K. Rengers, B.~D. Selander, and
+M.~A. Thomas,
+``USGS runoff-generated postfire debris-flow inventory,''
+U.S. Geological Survey data release, 2026, doi: 10.5066/P1R9VXC4.
+
+\bibitem[13]{staley2025}
+D.~M. Staley et al.,
+``2013--2023 post-wildfire debris-flow hazard assessments,''
+U.S. Geological Survey data release, 2025, doi: 10.5066/P142R8E2.
+
+\bibitem[14]{claverie2018}
+M.~Claverie et al.,
+``The Harmonized Landsat and Sentinel-2 surface reflectance data set,''
+\emph{Remote Sens. Environ.}, vol.~219, pp.~145--161, 2018, doi: 10.1016/j.rse.2018.09.002.
+
+\bibitem[15]{friedman2001}
+J.~H. Friedman,
+``Greedy function approximation: A gradient boosting machine,''
+\emph{Ann. Statist.}, vol.~29, no.~5, pp.~1189--1232, 2001.
+
+\bibitem[16]{jolliffe2002}
+I.~T. Jolliffe,
+\emph{Principal Component Analysis}, 2nd ed.
+New York, NY, USA: Springer, 2002.
+
+\bibitem[17]{brown2020}
+T.~B. Brown et al.,
+``Language models are few-shot learners,''
+in \emph{Advances in Neural Information Processing Systems}, vol.~33, 2020, pp.~1877--1901.
+
+\bibitem[18]{openai2026}
+OpenAI,
+``Deprecations,''
+OpenAI API documentation.
+Accessed: Nov.~22, 2026. [Online]. Available:
+\url{https://developers.openai.com/api/docs/deprecations}
+
+\bibitem[19]{roberts2017}
+D.~R. Roberts et al.,
+``Cross-validation strategies for data with temporal, spatial, hierarchical, or phylogenetic
+structure,''
+\emph{Ecography}, vol.~40, no.~8, pp.~913--929, 2017, doi: 10.1111/ecog.02881.
+
+\bibitem[20]{saito2015}
+T.~Saito and M.~Rehmsmeier,
+``The precision-recall plot is more informative than the ROC plot when evaluating binary
+classifiers on imbalanced datasets,''
+\emph{PLOS ONE}, vol.~10, no.~3, Art.~no.~e0118432, 2015, doi: 10.1371/journal.pone.0118432.
+
+\bibitem[21]{efron1993}
+B.~Efron and R.~J. Tibshirani,
+\emph{An Introduction to the Bootstrap}.
+New York, NY, USA: Chapman \& Hall, 1993.
+
+\bibitem[22]{carlini2021}
+N.~Carlini et al.,
+``Extracting training data from large language models,''
+in \emph{Proc. 30th USENIX Security Symp.}, 2021, pp.~2633--2650.
+
+\end{thebibliography}
+}
+
+\clearpage
+
+\appendix
+\begin{center}
+  {\LARGE\bfseries Appendix}
+\end{center}
+\vspace{1em}
+
+\section{Fine-tuning details}
+\label{app:ft}
+
+Pre- and post-fire chips pass through one shared Prithvi encoder.
+Tokens of the final block are averaged with basin-area weights, and (post, post$-$pre) feeds an image head (LayerNorm, dropout 0.3, $2048\to64$, GELU, $64\to1$) whose last layer is initialized to zero.
+A linear term on the four standardized predictors is initialized from a logistic regression fitted on the fold's training rows (validation fires excluded); the two outputs are summed into one logit.
+Training uses binary cross-entropy, AdamW (weight decay 0.05), learning rate $10^{-5}$ for the unfrozen blocks and $10^{-3}$ for the head, batch size 32, bf16 mixed precision, gradient clipping at 1.0, and random $90^\circ$ rotations and flips applied jointly to both chips and the basin mask.
+Training runs for at most 15 epochs with early stopping (patience 3) on validation log-loss, where the validation set is 20\% of the training fire groups; three seeds are averaged per fold.
+The control (\texttt{--unfreeze 0}) is identical with all encoder blocks frozen.
+Each run took about 10--12 minutes on one NVIDIA RTX Pro 6000 GPU on ODU's Waterfield cluster.
+
+\section{Implementation note}
+\label{app:note}
+
+A first fine-tuning run initialized the four-predictor linear term randomly instead of from the logistic fit, contrary to the written protocol.
+It scored AP 0.136 (fine-tuned) and 0.098 (control), and the control's predictions had a rank correlation of only 0.13 with A1's.
+Because the control's image head starts at zero, it should at worst match A1; the failure therefore exposed the bug.
+After the fix, which changed nothing else, the runs scored 0.341 and 0.340.
+The first run is kept and documented in a dated addendum to the fine-tuning protocol.
+The same flaw had affected an exploratory attention probe over a $7\times7$ token window; after the same fix it scores 0.341, also indistinguishable from A1.
+
+\section{AI Usage}
+The implementation was completed with help of Claude. The AI model was used to help with understanding the datasets, Prithvi model's information and usage. Prompts that were used including, but not limit to, "Help me understand how Prithvi-EO-2.0 model works", "Write a simple script to show how to use Prithvi model on this dataset", "Debug the training script and modify or optimize the training process", "Generate bash script to submit jobs on Waterfield for the fine-tuning process".
+
+\section{Reproducibility}
+
+All data are public (USGS inventory and hazard assessments; NASA HLS).
+Code, frozen fold assignments (seed 2026), committed protocols and all prediction files are
+available at \url{https://github.com/nale24/Fire2Flood}.
+The rainfall-only and no-rainfall checks in Section~\ref{sec:signal} refit A1 on predictor subsets with the same
+folds and tuning.
+
+\end{document}
