@@ -63,7 +63,7 @@ Combined with a precipitation forecast, these inputs support operational hazard 
 Foundation models, large networks pre-trained on broad data and later adapted to downstream
 tasks~\cite{bommasani2021}, have changed many areas of machine learning.
 Prithvi-EO-2.0 is an Earth-observation model trained on multi-spectral satellite time
-series~\cite{szwarcman2024}. GPT-2 and OPT are language models that encode text~\cite{radford2019,zhang2022}.
+series~\cite{szwarcman2024}. GPT-2 and OPT are language models to encode text and being used in few-shot prompting in this project~\cite{radford2019,zhang2022}. They were primarily chosen over newer models like GPT-6.2, Claude Haiku, Opus and Fable due to pricing. Other GPT models were not utilized in the end due to technical setup with their APIs.
 I ask whether either class improves debris-flow prediction once the four USGS predictors are known.
 Prior work on post-fire debris-flow likelihood relies on empirical thresholds and logistic
 models built from rainfall, burn severity and terrain~\cite{staley2016,staley2017}. Foundation models promise richer Earth-observation or language priors~\cite{bommasani2021,szwarcman2024}, but controlled comparisons against an operational formula under fire-held-out evaluation remain rare.
